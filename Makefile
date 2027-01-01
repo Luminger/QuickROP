@@ -49,7 +49,7 @@ endif
 .SUFFIXES:
 
 $(CONAN_BIN): $(ROOT)/tools/fetch_conan.py
-	$(PYTHON) $(ROOT)/tools/fetch_conan.py $(CONAN_VERSION) $(CACHE_DIR) && touch $(CONAN_BIN)
+	$(PYTHON) $(ROOT)/tools/fetch_conan.py --version $(CONAN_VERSION) --cache-dir $(CACHE_DIR) && touch $(CONAN_BIN)
 
 $(CONAN_HOST_STAMP): $(CONAN_BIN) $(ROOT)/conanfile.txt \
                     $(ROOT)/conan/host.lock $(CONAN_PROFILE)
@@ -168,6 +168,7 @@ $(foreach name,$(HOST_TEST_NAMES),$(eval $(call host_test_rule,$(name))))
 
 .PHONY: host-test clean-host-test
 host-test: $(addprefix $(HOST_TEST_DIR)/,$(HOST_TEST_NAMES)) | $(QUICKJS_BUNDLE) license-check
+	$(PYTHON) -m unittest discover -s tests -p 'test_*.py'
 	@! grep -nE '(^|[^[:alnum:]_])m_[[:alnum:]_]+' source/*.cpp source/*.hpp tests/*.cpp
 	@mkdir -p $(HOST_TEST_DIR)/reports
 	@set -e; for binary in $^; do \
