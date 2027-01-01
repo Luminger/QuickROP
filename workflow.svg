@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1810 324" role="img"
+     aria-labelledby="title description">
+  <title id="title">QuickROP path from Minecraft cartridge to kaiHEN</title>
+  <desc id="description">Six boxes connected left to right: Minecraft cartridge with application
+    ID 0100D71004694000, update to 1.18.12, use QuickROP to write the bedROP Resource Pack to the
+    save, update to 1.26.62, run bedROP, and use bedROP to run kaiHEN on a Switch 2.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="10"
+            markerHeight="10" orient="auto-start-reverse">
+      <path d="M 1 1 L 11 6 L 1 11 Z" fill="#AFC3DE"/>
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="1810" height="324" rx="24" fill="#101827"/>
+  <text x="36" y="55" fill="#F2F6FC" font-family="system-ui, sans-serif" font-size="34"
+        font-weight="700">From cartridge to kaiHEN</text>
+  <g fill="none" stroke="#AFC3DE" stroke-width="4" stroke-linecap="round"
+     marker-end="url(#arrow)">
+    <path d="M 280 199 H 323"/>
+    <path d="M 580 199 H 623"/>
+    <path d="M 880 199 H 923"/>
+    <path d="M 1180 199 H 1223"/>
+    <path d="M 1480 199 H 1523"/>
+  </g>
+  <g font-family="system-ui, sans-serif">
+    <g transform="translate(32 104)">
+      <rect width="248" height="190" rx="17" fill="#1F2D40" stroke="#758BA8" stroke-width="2"/>
+      <text x="18" y="33" fill="#B8CBE3" font-size="17" font-weight="700">01 · CARTRIDGE</text>
+      <text x="18" y="78" fill="#FFFFFF" font-size="26" font-weight="700">Minecraft</text>
+      <text x="18" y="109" fill="#FFFFFF" font-size="26" font-weight="700">cartridge</text>
+      <text x="18" y="141" fill="#B8CBE3" font-size="16">Application ID</text>
+      <text x="18" y="168" fill="#B8CBE3" font-family="monospace"
+            font-size="18">0100D71004694000</text>
+    </g>
+    <g transform="translate(332 104)">
+      <rect width="248" height="190" rx="17" fill="#183255" stroke="#74B9FF" stroke-width="2"/>
+      <text x="18" y="33" fill="#9DD2FF" font-size="17" font-weight="700">02 · FIRST UPDATE</text>
+      <text x="18" y="77" fill="#FFFFFF" font-size="23" font-weight="700">Update Minecraft</text>
+      <text x="18" y="109" fill="#FFFFFF" font-size="27" font-weight="700">to 1.18.12</text>
+      <text x="18" y="154" fill="#B7DDFB" font-size="18">Local version match</text>
+    </g>
+    <g transform="translate(632 104)">
+      <rect width="248" height="190" rx="17" fill="#4A2A24" stroke="#F7A36C" stroke-width="2"/>
+      <text x="18" y="33" fill="#FFC397" font-size="17" font-weight="700">03 · QUICKROP</text>
+      <text x="18" y="76" fill="#FFFFFF" font-size="23" font-weight="700">Run the exploit</text>
+      <text x="18" y="115" fill="#FFF2E6" font-size="19">Write bedROP pack</text>
+      <text x="18" y="143" fill="#FFF2E6" font-size="19">to Minecraft save</text>
+      <text x="18" y="173" fill="#FFC397" font-size="16">Check native Commit</text>
+    </g>
+    <g transform="translate(932 104)">
+      <rect width="248" height="190" rx="17" fill="#183255" stroke="#74B9FF" stroke-width="2"/>
+      <text x="18" y="33" fill="#9DD2FF" font-size="17" font-weight="700">04 · SECOND UPDATE</text>
+      <text x="18" y="77" fill="#FFFFFF" font-size="23" font-weight="700">Update Minecraft</text>
+      <text x="18" y="109" fill="#FFFFFF" font-size="27" font-weight="700">to 1.26.62</text>
+      <text x="18" y="154" fill="#B7DDFB" font-size="18">Local version match</text>
+    </g>
+    <g transform="translate(1232 104)">
+      <rect width="248" height="190" rx="17" fill="#37294F" stroke="#BFA5F4" stroke-width="2"/>
+      <text x="18" y="33" fill="#DDCAFF" font-size="17" font-weight="700">05 · BEDROP</text>
+      <text x="18" y="79" fill="#FFFFFF" font-size="26" font-weight="700">Run bedROP</text>
+      <text x="18" y="117" fill="#E6D9FF" font-size="18">Activate the pack</text>
+      <text x="18" y="145" fill="#E6D9FF" font-size="18">in Minecraft</text>
+    </g>
+    <g transform="translate(1532 104)">
+      <rect width="248" height="190" rx="17" fill="#1D443B" stroke="#83D8AE" stroke-width="2"/>
+      <text x="18" y="33" fill="#AEEBC8" font-size="17" font-weight="700">06 · KAIHEN</text>
+      <text x="18" y="78" fill="#FFFFFF" font-size="26" font-weight="700">Run kaiHEN</text>
+      <text x="18" y="116" fill="#DCFFEC" font-size="19">using bedROP</text>
+      <text x="18" y="148" fill="#DCFFEC" font-size="19">on Switch 2</text>
+    </g>
+  </g>
+</svg>

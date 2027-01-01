@@ -1,0 +1,38 @@
+name: Build and test
+
+on:
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container:
+      image: devkitpro/devkita64:20260219
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm run check
+      - run: make host-test
+      - run: make switch
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: quickrop-host-tests
+          path: build/host/reports/*.xml
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v7
+        with:
+          name: quickrop-switch
+          path: |
+            build/quickrop.nro
+            build/quickrop.elf
+            build/.map
+          include-hidden-files: true
+          if-no-files-found: error

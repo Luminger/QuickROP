@@ -1,0 +1,26 @@
+{
+    "version": "0.5",
+    "requires": [
+        "zlib/1.4#f51abf05ab684e2283b6d4c1243b624f%1793979742.583",
+        "sdl_ttf/2.24.0#e608e2b7bec11a9ea81840bff4947cd5%1793200000.669",
+        "sdl_image/2.8.12#3164fd2456fbaf679c97c103657dc299%1782305742.707",
+        "sdl/2.32.10#19432981a8779c918a13682d4186fa3b%1781017344.925",
+        "openssl/3.5.4#a1d5835cc6ed5c5b8f3cd5b9b5d24205%1759746684.671",
+        "nlohmann_json/3.12.0#2d634ab0ec8d9f56353e5ccef6d6612c%1744735883.94",
+        "minizip/1.3.2#84fa823e4eb24f7fb47f8ed376c43cca%1784569252.019",
+        "libpng/1.6.59#4efd2c36e031c80f0bc3c0f3fecf589e%1792403059.492",
+        "gtest/1.17.0#43201cc96e5d35332662ce8890cceb27%1786446850.202",
+        "freetype/2.15.0#0f0c86e212ae787ef3d7dab7db43fad1%1793007537.49",
+        "bzip2/1.0.8#c470882369c2d95c5c77e970c0c7e321%1762886692.465",
+        "brotli/1.2.1#edc0b7d57e13bfb675278fdf511971b0%1792659362.361"
+    ],
+    "build_requires": [
+        "pkgconf/2.5.1#93c2051284cba1279494a43a4fcfeae2%1757684701.089",
+        "ninja/1.13.2#c8c5dc2a52ed6e4e42a66d75b4717ceb%1764096931.974",
+        "meson/1.12.1#0a8fe72c169de9b47d039c6c2e475ee5%1795518350.274",
+        "cmake/4.5.1#60efa24751433668330c83a45b149047%1795694694.031",
+        "cmake/3.31.12#71c3a0c80cc89cde62956db9e69550e0%1793881533.662"
+    ],
+    "python_requires": [],
+    "config_requires": []
+}

@@ -1,0 +1,14 @@
+/build/
+/.cache/
+/node_modules/
+
+*.nsp
+*.nca
+*.zip
+*.keys
+*.bin
+!/tests/fixtures/*.bin
+
+__pycache__/
+*.pyc
+.DS_Store

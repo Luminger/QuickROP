@@ -1,0 +1,27 @@
+{
+  "name": "quickrop",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build:quickjs": "node quickjs/build.mjs",
+    "typecheck": "tsc -p quickjs/tsconfig.json && tsc -p quickjs/tsconfig.test.json",
+    "lint": "eslint quickjs",
+    "test": "tsx --test quickjs/hash.test.ts quickjs/stage.test.ts",
+    "check": "npm run typecheck && npm run lint && npm run test && npm run build:quickjs"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^26.6.12",
+    "esbuild": "0.28.2",
+    "eslint": "^10.17.0",
+    "tsx": "^4.23.16",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.77.0"
+  },
+  "allowScripts": {
+    "esbuild@0.28.2": true
+  }
+}

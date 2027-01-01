@@ -1,0 +1,17 @@
+Switch Button Icons [Essential pack] v0.9
+Copyright (c) 2023 Gioele Casazza
+Source: https://gioele-casazza.itch.io/switch-button-icons-essential-pack
+License: Creative Commons Attribution 4.0 International (CC BY 4.0)
+https://creativecommons.org/licenses/by/4.0/
+
+QuickROP includes the Solid Duo light- and dark-theme A, B, X, Y, Plus, Minus, and right-stick
+button PNGs. The selected files were renamed for the app. Their pixels were not changed; SDL
+scales them at display time.
+
+The original pack lists these resources:
+- Inter font by Rasmus Andersson: https://rsms.me/inter/
+- Material Icons by Google: https://fonts.google.com/icons
+- Remix Icon by Remix Design Studio: https://remixicon.com/
+
+Trademarks belong to their owners. Nintendo Switch is a Nintendo trademark. Neither the pack
+creator nor Nintendo is affiliated with or endorses QuickROP.
