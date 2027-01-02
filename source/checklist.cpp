@@ -239,7 +239,7 @@ PayloadCheck check_payload_zip(const ScanNotice& notice) {
                 continue;
             }
             accepted.emplace_back(path, read_payload_info(path));
-            stage("Accepted for selection: required Resource Pack files are present.");
+            stage("Accepted for selection: Resource Pack fits the save-write limits.");
         }
     }
     if (!accepted.empty()) {
@@ -434,7 +434,14 @@ PrereqResult completed_prerequisites(const UpdateChecks& checks, const PayloadCh
     result.items[2].ok = payload.selected.ok;
     result.items[2].pending = false;
     result.items[2].status_is_error = !payload.selected.ok;
-    result.items[2].status = payload_zip_status(payload.paths.size());
+    result.items[2].status = payload_zip_scan_status(payload.paths.size(),
+                                                      payload.selected.error);
+    if (!payload.selected.ok) {
+        const std::size_t newline = payload.selected.error.find('\n');
+        if (newline != std::string::npos) {
+            result.items[2].description = payload.selected.error.substr(newline + 1);
+        }
+    }
     result.firmware_ready = system.ready;
     result.items[3].ok = system.ready;
     result.items[3].pending = false;
@@ -451,8 +458,14 @@ PayloadScan scan_payload_zips(const ScanNotice& notice) {
     scan.paths = payload.paths;
     scan.infos = payload.infos;
     scan.ok = payload.selected.ok;
-    scan.status = payload_zip_status(payload.paths.size());
+    scan.status = payload_zip_scan_status(payload.paths.size(), payload.selected.error);
     scan.description = kPayloadDescription;
+    if (!scan.ok) {
+        const std::size_t newline = payload.selected.error.find('\n');
+        if (newline != std::string::npos) {
+            scan.description = payload.selected.error.substr(newline + 1);
+        }
+    }
     scan.selected_path = payload.paths.empty() ? std::string{} : payload.paths.front();
     return scan;
 }
@@ -502,7 +515,8 @@ PrereqResult scan_prerequisites(const ScanEvents& events, const std::atomic<bool
         payload = check_payload_zip(notice);
         if (!cancel.load()) {
             const ScanState state = payload.selected.ok ? ScanState::Passed : ScanState::Failed;
-            publish(2, {state, payload_zip_status(payload.paths.size())});
+            publish(2, {state, payload_zip_scan_status(payload.paths.size(),
+                                                        payload.selected.error)});
         }
     });
     std::jthread firmware_worker([&]() {

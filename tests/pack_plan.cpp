@@ -181,6 +181,10 @@ TEST(PackPlan, ZipStatusReportsOnlyValidPackCount) {
     EXPECT_EQ(quickrop::payload_zip_status(0), "No valid payload ZIP found");
     EXPECT_EQ(quickrop::payload_zip_status(1), "1 valid ZIP found");
     EXPECT_EQ(quickrop::payload_zip_status(3), "3 valid ZIPs found");
+    EXPECT_EQ(quickrop::payload_zip_scan_status(0, "Too many files in ZIP\nChoose another pack."),
+              "Too many files in ZIP");
+    EXPECT_EQ(quickrop::payload_zip_scan_status(1, "Too many files in ZIP"),
+              "1 valid ZIP found");
 }
 
 TEST(PackPlan, ValidPackIncludesGlobalActivation) {
@@ -210,6 +214,7 @@ TEST(PackPlan, ValidPackIncludesGlobalActivation) {
         "ZIP opened; checking archive directory.",
         "Archive directory readable; checking pack layout.",
         "Pack layout accepted; checking required files.",
+        "Verifying ZIP entries and the native save-write plan.",
     }));
     const std::string dest = quickrop::pack::payload_destination("custompack");
     ASSERT_TRUE(quickrop::pack::read_resource_pack(path, dest, cancel, plan, error)) << error;
@@ -240,6 +245,66 @@ TEST(PackPlan, ValidPackIncludesGlobalActivation) {
     EXPECT_NE(global_body.find("\"pack_id\""), std::string::npos);
     EXPECT_NE(global_body.find("555251d1-365e-45ea-a334-ec71dd3d0f0c"), std::string::npos);
     EXPECT_NE(global_body.find("\"version\""), std::string::npos);
+}
+
+TEST(PackPlan, FiltersPacksThatExceedTheSaveWriteFileLimit) {
+    char path[] = "/tmp/quickrop-too-many-pack-files-XXXXXX";
+    const int fd = mkstemp(path);
+    ASSERT_GE(fd, 0);
+    close(fd);
+    const quickrop::ScopeExit cleanup{[&] { unlink(path); }};
+    zipFile archive = zipOpen64(path, APPEND_STATUS_CREATE);
+    ASSERT_NE(archive, nullptr);
+    bool created = add_zip_entry(archive, "manifest.json", "{\"header\":{\"uuid\":\"bedrop\"}}") &&
+                   add_zip_entry(archive, "content.zipe", "") &&
+                   add_zip_entry(archive, "hbui/index.html", "<html></html>") &&
+                   add_zip_entry(archive, "hbui/main.js", "main");
+    for (int i = 0; i < 5; ++i) {
+        const std::string name = "textures/ui/panorama_" + std::to_string(i) + ".png";
+        created &= add_zip_entry(archive, name.c_str(), "image");
+    }
+    EXPECT_EQ(zipClose(archive, nullptr), ZIP_OK);
+    ASSERT_TRUE(created);
+    std::string error;
+    EXPECT_FALSE(quickrop::pack::inspect_resource_pack_zip(path, error,
+        [](const std::string&) {}));
+    EXPECT_NE(error.find("Too many files in ZIP"), std::string::npos) << error;
+}
+
+TEST(PackPlan, RejectsInvalidManifestBeforeSelection) {
+    char path[] = "/tmp/quickrop-invalid-manifest-XXXXXX";
+    const int fd = mkstemp(path);
+    ASSERT_GE(fd, 0);
+    close(fd);
+    const quickrop::ScopeExit cleanup{[&] { unlink(path); }};
+    zipFile archive = zipOpen64(path, APPEND_STATUS_CREATE);
+    ASSERT_NE(archive, nullptr);
+    const bool created = add_zip_entry(archive, "manifest.json", "{}") &&
+        add_zip_entry(archive, "content.zipe", "") &&
+        add_zip_entry(archive, "hbui/index.html", "<html></html>");
+    EXPECT_EQ(zipClose(archive, nullptr), ZIP_OK);
+    ASSERT_TRUE(created);
+    std::string error;
+    EXPECT_FALSE(quickrop::pack::inspect_resource_pack_zip(path, error,
+        [](const std::string&) {}));
+    EXPECT_NE(error.find("Resource manifest has no header UUID"), std::string::npos) << error;
+}
+
+TEST(PackPlan, AcceptsKnownPayloadZipBeforeSelection) {
+    const char* path = std::getenv("QUICKROP_TEST_VALID_PAYLOAD_ZIP");
+    if (!path) GTEST_SKIP() << "Pass a valid Resource Pack ZIP to check the real pack.";
+    std::string error;
+    EXPECT_TRUE(quickrop::pack::inspect_resource_pack_zip(path, error,
+        [](const std::string&) {})) << error;
+}
+
+TEST(PackPlan, StockBedropZipIsNotSelectable) {
+    const char* path = std::getenv("QUICKROP_TEST_STOCK_BEDROP_ZIP");
+    if (!path) GTEST_SKIP() << "Pass an upstream bedROP ZIP to check the real pack.";
+    std::string error;
+    EXPECT_FALSE(quickrop::pack::inspect_resource_pack_zip(path, error,
+        [](const std::string&) {}));
+    EXPECT_NE(error.find("Too many files in ZIP"), std::string::npos) << error;
 }
 
 TEST(PackPlan, ZipInspectionReportsFinalRejectionStage) {
