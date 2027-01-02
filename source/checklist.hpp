@@ -168,6 +168,11 @@ inline std::string status_ui(const std::string& status) {
     return newline == std::string::npos ? status : status.substr(0, newline);
 }
 
+inline std::string payload_zip_scan_status(std::size_t valid_count, const std::string& error) {
+    if (valid_count == 0 && !error.empty()) return status_ui(error);
+    return payload_zip_status(valid_count);
+}
+
 inline void apply_scan_update(PrereqItem& item, const PrereqScanUpdate& update) {
     item.pending = update.state == ScanState::Pending;
     item.ok = update.state == ScanState::Passed;

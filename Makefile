@@ -126,7 +126,8 @@ HOST_SOURCES_workflow := tests/workflow.cpp source/workflow.cpp source/ui_contro
     source/screen_exploit.cpp source/screen_done.cpp source/exploit_host.cpp
 HOST_SOURCES_screen-flow := tests/screen_flow.cpp
 HOST_SOURCES_exploit-gate := tests/exploit_gate.cpp source/exploit_gate.cpp
-HOST_SOURCES_pack-plan := tests/pack_plan.cpp source/pack_plan.cpp
+HOST_SOURCES_pack-plan := tests/pack_plan.cpp source/pack_plan.cpp source/rop_image.cpp \
+    source/rop_stack.cpp source/rop_udp.cpp
 HOST_SOURCES_firmware-signer := tests/firmware_signer.cpp
 HOST_SOURCES_owned-resources := tests/owned_resources.cpp
 HOST_SOURCES_nim-clients := tests/nim_clients.cpp

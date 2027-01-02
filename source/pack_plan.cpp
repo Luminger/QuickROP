@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cerrno>
 #include <cstdlib>
 #include <cstring>
@@ -205,6 +206,17 @@ bool inspect_resource_pack_zip(const std::string& path, std::string& error,
             return false;
         }
     }
+    stage("Verifying ZIP entries and the native save-write plan.");
+    std::atomic<bool> cancel{false};
+    Plan plan;
+    if (!read_resource_pack(path, payload_destination(kPayloadDefaultDir), cancel, plan, error)) {
+        return false;
+    }
+    rop::ImageMeasure image;
+    if (!rop::measure_image(plan.directories, plan.files, plan.blob.size(), image, error)) {
+        error = "ZIP cannot be staged by QuickROP\n" + error;
+        return false;
+    }
     return true;
 }
 
@@ -270,8 +282,13 @@ bool read_resource_pack(const std::string& path, const std::string& destination,
                 relative.starts_with(archive_prefix.prefix)) {
                 relative = relative.substr(archive_prefix.prefix.size());
             }
+            if (files.size() >= kMaxFiles) {
+                error = "Too many files in ZIP\nQuickROP can write at most " +
+                        std::to_string(kMaxFiles) + " files from one Resource Pack.";
+                return false;
+            }
             if (!safe_name(relative, dest) || !seen.insert(relative).second ||
-                files.size() >= kMaxFiles || entry.uncompressed_size > rop::MAX_PAYLOAD_BYTES) {
+                entry.uncompressed_size > rop::MAX_PAYLOAD_BYTES) {
                 error = "Resource ZIP has unsafe, duplicate, or oversized entries.";
                 return false;
             }
