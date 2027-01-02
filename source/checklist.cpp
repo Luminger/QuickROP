@@ -1,4 +1,5 @@
 #include "checklist.hpp"
+#include "content_stream.hpp"
 #include "ldn_mitm.hpp"
 #include "owned_fd.hpp"
 #include "nsp_catalog.hpp"
@@ -36,53 +37,49 @@ namespace {
 constexpr char kPayloadDescription[] =
     "At least one valid payload ZIP must be present in sdmc:/QuickROP/.";
 
-bool hash_file(const std::string& path, const std::atomic<bool>& cancel,
-               const std::function<void(size_t, size_t)>& on_progress, std::string& output,
-               FileIdentity& identity, std::string& error) {
-    OwnedFd file{open(path.c_str(), O_RDONLY)};
-    if (!file) return false;
-    struct stat before {};
-    if (fstat(file.get(), &before) != 0 || !S_ISREG(before.st_mode) || before.st_size <= 0) {
-        return false;
-    }
-    const size_t total = static_cast<size_t>(before.st_size);
+bool verify_entry(const std::string& path, const update::EntryLocation& location,
+                  std::uint64_t size, std::string_view expected_sha256,
+                  const std::atomic<bool>& cancel,
+                  const std::function<void(size_t)>& on_bytes, std::string& error) {
+    update::ContentStream stream;
+    if (!stream.open(path, location, size, error)) return false;
     std::unique_ptr<u8, decltype(&std::free)> buffer(
         static_cast<u8*>(std::aligned_alloc(0x1000, 1024 * 1024)), &std::free);
     if (!buffer) {
         error = "Could not allocate a page-aligned NSP hash buffer.";
         return false;
     }
-    update::MappedNspProbe probe;
-    if (!probe.open(path, total, error) ||
-        !probe.check(0, {buffer.get(), std::min<size_t>(total, 1024 * 1024)}, error)) return false;
-    Sha1Context context;
-    sha1ContextCreate(&context);
-    size_t hash_done = 0;
-    while (!cancel.load()) {
-        const ssize_t got = read(file.get(), buffer.get(), 1024 * 1024);
-        if (got < 0 && errno == EINTR) continue;
-        if (got < 0) return false;
-        if (got == 0) break;
-        sha1ContextUpdate(&context, buffer.get(), static_cast<size_t>(got));
-        hash_done += static_cast<size_t>(got);
-        if (on_progress) on_progress(hash_done, total);
+    Sha256Context context;
+    sha256ContextCreate(&context);
+    std::uint64_t hashed = 0;
+    while (hashed < size) {
+        if (cancel.load()) return false;
+        const size_t chunk = static_cast<size_t>(
+            std::min<std::uint64_t>(size - hashed, 1024 * 1024));
+        if (!stream.read({buffer.get(), chunk})) {
+            error = stream.error().empty() ? "could not read the update content" : stream.error();
+            return false;
+        }
+        sha256ContextUpdate(&context, buffer.get(), chunk);
+        hashed += chunk;
+        if (on_bytes) on_bytes(static_cast<size_t>(hashed));
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
     if (cancel.load()) return false;
-    struct stat after {};
-    if (fstat(file.get(), &after) != 0 ||
-        !same_verified_file(identity_of(before), identity_of(after)) ||
-        hash_done != total) return false;
-    unsigned char digest[SHA1_HASH_SIZE];
-    sha1ContextGetHash(&context, digest);
+    if (!stream.finish(error)) return false;
+    unsigned char digest[SHA256_HASH_SIZE];
+    sha256ContextGetHash(&context, digest);
     static constexpr char digits[] = "0123456789abcdef";
-    output.clear();
-    output.reserve(SHA1_HASH_SIZE * 2);
+    std::string hex;
+    hex.reserve(SHA256_HASH_SIZE * 2);
     for (unsigned char byte : digest) {
-        output.push_back(digits[byte >> 4]);
-        output.push_back(digits[byte & 0x0f]);
+        hex.push_back(digits[byte >> 4]);
+        hex.push_back(digits[byte & 0x0f]);
     }
-    identity = identity_of(before);
+    if (hex != expected_sha256) {
+        error = "SHA-256 does not match the pinned official content";
+        return false;
+    }
     return true;
 }
 
@@ -122,10 +119,18 @@ struct FileCheck {
     FileIdentity identity{};
 };
 
+struct UpdateCandidate {
+    std::string path;
+    std::string label;
+    FileIdentity identity;
+    update::PackageLocation location;
+};
+
 struct NspProbe {
-    std::optional<size_t> profile;
+    std::vector<update::NspMatch> matches;
     FileIdentity identity;
     std::string reason;
+    std::string summary;
 };
 
 NspProbe inspect_nsp(const std::string& path) {
@@ -133,7 +138,7 @@ NspProbe inspect_nsp(const std::string& path) {
     struct stat before{};
     if (!file || fstat(file.get(), &before) != 0 || !S_ISREG(before.st_mode) ||
         before.st_size <= 0) {
-        return {std::nullopt, {}, "not a readable regular file"};
+        return {{}, {}, "not a readable regular file", {}};
     }
     std::array<uint8_t, update::kPfs0MetadataMax> header{};
     const size_t wanted = std::min<size_t>(header.size(), before.st_size);
@@ -142,40 +147,99 @@ NspProbe inspect_nsp(const std::string& path) {
         const ssize_t count = read(file.get(), header.data() + read_bytes,
                                    wanted - read_bytes);
         if (count < 0 && errno == EINTR) continue;
-        if (count <= 0) return {std::nullopt, {}, "could not read PFS0 metadata"};
+        if (count <= 0) return {{}, {}, "could not read PFS0 metadata", {}};
         read_bytes += static_cast<size_t>(count);
     }
-    std::string reason;
-    const auto profile = update::identify_nsp({header.data(), read_bytes},
-                                               static_cast<uint64_t>(before.st_size), reason);
-    if (!profile) return {std::nullopt, {}, std::move(reason)};
+    update::NspInspection inspection = update::identify_nsp(
+        {header.data(), read_bytes}, static_cast<uint64_t>(before.st_size));
     struct stat after{};
     if (fstat(file.get(), &after) != 0 ||
         !same_verified_file(identity_of(before), identity_of(after))) {
-        return {std::nullopt, {}, "file changed during metadata inspection"};
+        return {{}, {}, "file changed during metadata inspection", {}};
     }
-    return {profile, identity_of(after), {}};
+    return {std::move(inspection.matches), identity_of(after), std::move(inspection.reason),
+            std::move(inspection.summary)};
 }
 
-FileCheck check_update_nsp(const update::PackageSpec& spec, const std::string& path,
-                           const FileIdentity& inspected, const std::atomic<bool>& cancel,
-                           const std::function<void(size_t, size_t)>& on_progress) {
-    std::string actual;
-    FileIdentity identity;
-    std::string read_error;
-    const bool hashed = hash_file(path, cancel, on_progress, actual, identity, read_error);
-    if (!hashed) {
-        if (cancel.load()) return {false, {}, "Cancelled"};
-        if (!read_error.empty()) return {false, path, read_error};
-        return {false, path, "Invalid: " + sd_display(path) + " - could not read file"};
+FileCheck check_update_container(const update::PackageSpec& spec,
+                                 const UpdateCandidate& candidate,
+                                 const std::atomic<bool>& cancel,
+                                 const std::function<void(size_t, size_t)>& on_progress) {
+    OwnedFd file{open(candidate.path.c_str(), O_RDONLY)};
+    struct stat before{};
+    if (!file || fstat(file.get(), &before) != 0 || !S_ISREG(before.st_mode) ||
+        !same_verified_file(candidate.identity, identity_of(before))) {
+        return {false, candidate.path,
+                "Invalid: " + sd_display(candidate.path) + " - changed after inspection"};
     }
-    if (!same_verified_file(inspected, identity)) {
-        return {false, path, "Invalid: " + sd_display(path) + " - changed after inspection"};
+    const u64 total_bytes = static_cast<u64>(before.st_size);
+    std::unique_ptr<u8, decltype(&std::free)> probe_buffer(
+        static_cast<u8*>(std::aligned_alloc(0x1000, 1024 * 1024)), &std::free);
+    if (!probe_buffer) {
+        return {false, candidate.path, "Could not allocate a page-aligned NSP hash buffer."};
     }
-    if (actual != spec.expected_sha1) {
-        return {false, path, "Invalid: " + sd_display(path) + " - official SHA-1 mismatch"};
+    update::MappedNspProbe probe;
+    std::string error;
+    if (!probe.open(candidate.path, total_bytes, error) ||
+        !probe.check(0, {probe_buffer.get(),
+                         std::min<std::size_t>(total_bytes, 1024 * 1024)}, error)) {
+        return {false, candidate.path, error};
     }
-    return {true, path, {}, identity};
+    const u64 check_total = spec.total_size + spec.ticket.size + spec.certificate.size;
+    u64 completed = 0;
+    for (size_t i = 0; i < spec.content.size(); ++i) {
+        const update::EntrySpec& content = spec.content[i];
+        const std::string label = update::content_entry_name(
+            content, i == 0, candidate.location.content[i].kind);
+        const u64 base = completed;
+        const bool ok = verify_entry(
+            candidate.path, candidate.location.content[i], content.size, content.sha256,
+            cancel,
+            [&](size_t done) {
+                if (on_progress) on_progress(static_cast<size_t>(base + done),
+                                             static_cast<size_t>(check_total));
+            },
+            error);
+        if (!ok) {
+            if (cancel.load()) return {false, {}, "Cancelled"};
+            return {false, candidate.path,
+                    "Invalid: " + sd_display(candidate.path) + " - " + label + ": " + error};
+        }
+        completed += content.size;
+    }
+    for (size_t i = 0; i < 2; ++i) {
+        const update::ExtentSpec& blob = i == 0 ? spec.ticket : spec.certificate;
+        const update::EntryLocation& location = i == 0 ? candidate.location.ticket
+                                                       : candidate.location.certificate;
+        const std::string label = i == 0 ? update::ticket_entry_name()
+                                         : update::certificate_entry_name();
+        const u64 base = completed;
+        const bool ok = verify_entry(
+            candidate.path, location, blob.size, blob.sha256, cancel,
+            [&](size_t done) {
+                if (on_progress) on_progress(static_cast<size_t>(base + done),
+                                             static_cast<size_t>(check_total));
+            },
+            error);
+        if (!ok) {
+            if (cancel.load()) return {false, {}, "Cancelled"};
+            return {false, candidate.path,
+                    "Invalid: " + sd_display(candidate.path) + " - " + label + ": " + error};
+        }
+        completed += blob.size;
+    }
+    struct stat after{};
+    struct stat path_status{};
+    if (fstat(file.get(), &after) != 0 ||
+        !same_verified_file(candidate.identity, identity_of(after)) ||
+        stat(candidate.path.c_str(), &path_status) != 0 ||
+        !same_verified_file(candidate.identity, identity_of(path_status))) {
+        return {false, candidate.path,
+                "Invalid: " + sd_display(candidate.path) + " - changed while verifying"};
+    }
+    if (on_progress) on_progress(static_cast<size_t>(check_total),
+                                 static_cast<size_t>(check_total));
+    return {true, candidate.path, {}, candidate.identity};
 }
 
 PayloadInfo read_payload_info(const std::string& path) {
@@ -265,18 +329,12 @@ struct UpdateChecks {
     FileCheck second;
 };
 
-struct UpdateCandidate {
-    std::string path;
-    std::string label;
-    FileIdentity identity;
-};
-
 FileCheck verify_candidate(size_t index, const UpdateCandidate& candidate,
                            const ScanProgress& progress, const std::atomic<bool>& cancel) {
     if (progress) progress(static_cast<int>(index),
                            {ScanState::Pending, "Verifying update... 0%"});
     int last_percent = 0;
-    return check_update_nsp(update::kPackages[index], candidate.path, candidate.identity, cancel,
+    return check_update_container(update::kPackages[index], candidate, cancel,
         [&](size_t done, size_t total) {
             if (!progress || total == 0) return;
             const int current = static_cast<int>(done * 100 / total);
@@ -295,16 +353,33 @@ std::array<std::vector<UpdateCandidate>, 2> collect_update_candidates(
         if (cancel.load()) break;
         const std::string path = "/QuickROP/" + name;
         const std::string label = "sdmc:/QuickROP/" + update::printable_log_text(name);
-        if (notice) notice("NSP " + label + ": examining metadata.");
+        if (notice) notice("NSP " + label + ": examining container metadata.");
         const NspProbe probe = inspect_nsp(path);
-        if (!probe.profile) {
-            if (notice) notice("NSP " + label + ": discarded - " + probe.reason + ".");
+        if (probe.matches.empty()) {
+            if (notice) {
+                std::string message = "NSP " + label + ": discarded - " +
+                                      update::printable_log_text(probe.reason);
+                if (!probe.summary.empty()) {
+                    message += " [" + update::printable_log_text(probe.summary) + "]";
+                }
+                notice(message + ".");
+            }
             continue;
         }
-        const size_t index = *probe.profile;
-        candidates[index].push_back({path, label, probe.identity});
-        if (notice) notice("NSP " + label + ": matches Minecraft " +
-                           std::string(update::kPackages[index].version) + " metadata.");
+        for (const update::NspMatch& match : probe.matches) {
+            const size_t index = match.profile;
+            candidates[index].push_back({path, label, probe.identity, match.location});
+            if (notice) notice("NSP " + label + ": matches Minecraft " +
+                               std::string(update::kPackages[index].version) + " content (" +
+                               (match.location.compressed() ? "compressed" : "uncompressed") +
+                               ").");
+        }
+    }
+    for (auto& group : candidates) {
+        update::prefer_uncompressed(group, [](const UpdateCandidate& candidate)
+                                               -> const update::PackageLocation& {
+            return candidate.location;
+        });
     }
     return candidates;
 }
@@ -315,14 +390,15 @@ void verify_update_group(size_t index, const std::vector<UpdateCandidate>& candi
     for (size_t i = 0; i < candidates.size() && !cancel.load(); ++i) {
         const UpdateCandidate& candidate = candidates[i];
         if (events.found) events.found(static_cast<int>(index), candidate.label);
-        if (events.notice) events.notice("NSP " + candidate.label + ": checking official " +
-            std::string(update::kPackages[index].version) + " digest.");
+        if (events.notice) events.notice("NSP " + candidate.label +
+            ": checking pinned Minecraft " +
+            std::string(update::kPackages[index].version) + " content.");
         const FileCheck attempt = verify_candidate(index, candidate, events.progress, cancel);
         if (cancel.load()) return;
         if (attempt.ok) {
             selected = attempt;
             if (events.notice) events.notice("NSP " + candidate.label +
-                ": verified official Minecraft " +
+                ": verified Minecraft " +
                 std::string(update::kPackages[index].version) + " update.");
             if (events.progress) events.progress(static_cast<int>(index),
                                                  {ScanState::Passed, "Verified update"});
@@ -345,19 +421,21 @@ void verify_update_group(size_t index, const std::vector<UpdateCandidate>& candi
 
 UpdateChecks check_updates(const ScanEvents& events, const std::atomic<bool>& cancel) {
     UpdateChecks checks;
-    checks.first.error = "No 1.18.12 update found\nPut an official .nsp in sdmc:/QuickROP.";
-    checks.second.error = "No 1.26.62 update found\nPut an official .nsp in sdmc:/QuickROP.";
+    checks.first.error =
+        "No 1.18.12 update found\nPut an official .nsp or .nsz in sdmc:/QuickROP.";
+    checks.second.error =
+        "No 1.26.62 update found\nPut an official .nsp or .nsz in sdmc:/QuickROP.";
     if (events.progress) {
-        events.progress(0, {ScanState::Pending, "Searching sdmc:/QuickROP for NSPs..."});
-        events.progress(1, {ScanState::Pending, "Searching sdmc:/QuickROP for NSPs..."});
+        events.progress(0, {ScanState::Pending, "Searching sdmc:/QuickROP for updates..."});
+        events.progress(1, {ScanState::Pending, "Searching sdmc:/QuickROP for updates..."});
     }
     const auto names = update::candidate_names(directory_entries("/QuickROP"));
     if (names.empty() && events.notice) {
-        events.notice("NSP scan: no .nsp files in sdmc:/QuickROP.");
+        events.notice("NSP scan: no .nsp or .nsz files in sdmc:/QuickROP.");
     }
     if (names.size() > 256) {
         checks.first.error = checks.second.error =
-            "Too many NSPs\nKeep at most 256 .nsp files in sdmc:/QuickROP.";
+            "Too many updates\nKeep at most 256 .nsp or .nsz files in sdmc:/QuickROP.";
         if (events.progress && !cancel.load()) {
             events.progress(0, {ScanState::Failed, checks.first.error});
             events.progress(1, {ScanState::Failed, checks.second.error});
@@ -460,9 +538,9 @@ PayloadScan scan_payload_zips(const ScanNotice& notice) {
 PrereqResult pending_prerequisites() {
     PrereqResult result;
     result.items = {
-        {"Minecraft 1.18.12 update", "Official .nsp under sdmc:/QuickROP", false,
+        {"Minecraft 1.18.12 update", "Official .nsp or .nsz under sdmc:/QuickROP", false,
          true, "Checking...", false},
-        {"Minecraft 1.26.62 update", "Official .nsp under sdmc:/QuickROP", false,
+        {"Minecraft 1.26.62 update", "Official .nsp or .nsz under sdmc:/QuickROP", false,
          true, "Checking...", false},
         {"QuickROP payload ZIP", kPayloadDescription, false, true, "Checking...", false},
         {"System check", "Firmware signing, applet mode, and unmodified game LDN",

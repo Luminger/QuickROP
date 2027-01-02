@@ -1,4 +1,5 @@
 #include "nim_sender.hpp"
+#include "content_stream.hpp"
 #include "nim_client_workers.hpp"
 #include "nim_read_ahead.hpp"
 #include "owned_fd.hpp"
@@ -36,17 +37,6 @@ bool read_file_exact(int fd, u8* data, size_t size) {
         done += static_cast<size_t>(count);
     }
     return true;
-}
-
-bool read_file_aligned(int fd, std::span<u8> scratch, std::span<u8> output) {
-    return read_into_prefetch(
-        [&](std::span<u8> aligned) -> ssize_t {
-            ssize_t got = 0;
-            do {
-                got = read(fd, aligned.data(), aligned.size());
-            } while (got < 0 && errno == EINTR);
-            return got;
-        }, scratch, output);
 }
 
 u32 read32(const u8* p) {
@@ -110,17 +100,22 @@ bool send_content(int fd, const update::Package& package, const update::Content&
                   std::atomic<u64>& bytes_sent, const std::atomic<bool>& cancel,
                   const std::atomic<bool>& stop, const LogCallback& log) {
     OwnedFd file{open(package.path.c_str(), O_RDONLY)};
-    if (!update::unchanged_file(package, file.get()) ||
-        lseek(file.get(), static_cast<off_t>(content.offset), SEEK_SET) < 0) return false;
-    std::unique_ptr<u8, decltype(&std::free)> scratch(
-        static_cast<u8*>(std::aligned_alloc(0x1000, kChunkBytes)), &std::free);
-    if (!scratch) {
-        log("Could not allocate a page-aligned NSP transfer buffer.", true);
+    if (!update::unchanged_file(package, file.get()) || content.size == 0) return false;
+    update::ContentStream stream;
+    std::string error;
+    if (!stream.open(package.path,
+                     {content.kind, content.offset, content.stored_size},
+                     content.size, error)) {
+        log("Could not open the update content: " + error, true);
         return false;
     }
     ReadAhead read_ahead(content.size, kChunkBytes, cancel, stop,
         [&](std::span<u8> output) {
-            return read_file_aligned(file.get(), {scratch.get(), kChunkBytes}, output);
+            if (stream.read(output)) return true;
+            if (!stream.error().empty()) {
+                log("Update content stream failed: " + stream.error(), true);
+            }
+            return false;
         },
         [&] { return update::unchanged_file(package, file.get()); });
     u8 header[16]{};
@@ -129,12 +124,15 @@ bool send_content(int fd, const update::Package& package, const update::Content&
     write64(header + 8, content.size);
     if (!io_exact(fd, header, sizeof(header), true, cancel, stop)) return false;
     const u64 started_ns = armTicksToNs(armGetSystemTick());
+    Sha256Context digest_context;
+    sha256ContextCreate(&digest_context);
     u64 remaining = content.size;
     while (remaining && !cancel.load() && !stop.load()) {
         const std::span<u8> chunk = read_ahead.next();
         if (chunk.empty() || chunk.size() > remaining ||
-            !io_exact(fd, chunk.data(), chunk.size(), true, cancel, stop) ||
-            !read_ahead.consumed()) return false;
+            !io_exact(fd, chunk.data(), chunk.size(), true, cancel, stop)) return false;
+        sha256ContextUpdate(&digest_context, chunk.data(), chunk.size());
+        if (!read_ahead.consumed()) return false;
         remaining -= chunk.size();
         const u64 previous = bytes_sent.fetch_add(chunk.size());
         constexpr u64 kProgressBytes = 64ULL * 1024 * 1024;
@@ -143,8 +141,17 @@ bool send_content(int fd, const update::Package& package, const update::Content&
                     " MiB sent.", false);
         }
     }
-    if (remaining || !read_ahead.finish() ||
-        !update::unchanged_file(package, file.get())) return false;
+    if (remaining || !read_ahead.finish() || !stream.finish(error) ||
+        !update::unchanged_file(package, file.get())) {
+        if (!error.empty()) log("Update content stream failed: " + error, true);
+        return false;
+    }
+    unsigned char digest[SHA256_HASH_SIZE];
+    sha256ContextGetHash(&digest_context, digest);
+    if (std::memcmp(digest, content.sha256.data(), content.sha256.size()) != 0) {
+        log("Update content did not match its pinned SHA-256 digest.", true);
+        return false;
+    }
     if (content.size >= 64ULL * 1024 * 1024) {
         const u64 elapsed_ms = std::max<u64>(1, (armTicksToNs(armGetSystemTick()) -
                                                    started_ns) / 1'000'000);

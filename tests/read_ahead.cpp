@@ -2,6 +2,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstddef>
@@ -79,6 +80,43 @@ bool finish_returns_true_after_full_drain() {
     return received == kChunks * kChunkBytes && read_ahead.finish();
 }
 
+bool finish_waits_for_final_verification() {
+    std::atomic<bool> cancel{false};
+    std::atomic<bool> stop{false};
+    std::atomic<bool> verifying{false};
+    std::atomic<bool> release{false};
+    ReadAhead read_ahead(kChunkBytes, kChunkBytes, cancel, stop,
+                         [](std::span<uint8_t> out) {
+                             std::fill(out.begin(), out.end(), 0xAB);
+                             return true;
+                         },
+                         [&] {
+                             verifying.store(true);
+                             while (!release.load()) std::this_thread::yield();
+                             return true;
+                         });
+    const auto chunk = read_ahead.next();
+    if (chunk.size() != kChunkBytes || !read_ahead.consumed()) {
+        release.store(true);
+        return false;
+    }
+    const auto deadline = std::chrono::steady_clock::now() + kFinishDeadline;
+    while (!verifying.load() && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::yield();
+    }
+    std::atomic<bool> finished{false};
+    std::atomic<bool> succeeded{false};
+    std::thread finisher([&] {
+        succeeded.store(read_ahead.finish());
+        finished.store(true);
+    });
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    const bool waited = !finished.load();
+    release.store(true);
+    finisher.join();
+    return verifying.load() && waited && finished.load() && succeeded.load();
+}
+
 bool cancel_fails_finish() {
     std::atomic<bool> cancel{false};
     std::atomic<bool> stop{false};
@@ -110,6 +148,10 @@ TEST(ReadAhead, FinishReturnsFalseAfterEarlyBail) {
 
 TEST(ReadAhead, FinishReturnsTrueAfterFullDrain) {
     EXPECT_TRUE(finish_returns_true_after_full_drain());
+}
+
+TEST(ReadAhead, FinishWaitsForFinalVerification) {
+    EXPECT_TRUE(finish_waits_for_final_verification());
 }
 
 TEST(ReadAhead, CancelFailsFinish) {

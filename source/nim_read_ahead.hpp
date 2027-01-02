@@ -87,13 +87,22 @@ public:
     }
 
     bool finish() {
-        // Unstick the producer if a caller ever reaches finish() before the
-        // stream is drained; on the normal drained path this is a no-op
-        // because the reader has already exited on its own.
-        if (reader_.joinable()) reader_.request_stop();
+        std::unique_lock<std::mutex> lock(mutex_);
+        const auto drained = [&] {
+            return std::all_of(slots_.begin(), slots_.end(), [](const Slot& slot) {
+                return slot.state == State::Empty;
+            });
+        };
+        if (produced_ == expected_ && drained() && !cancelled({})) {
+            changed_.wait(lock, [&] { return done_; });
+        } else if (reader_.joinable()) {
+            reader_.request_stop();
+            changed_.notify_all();
+        }
+        lock.unlock();
         if (reader_.joinable()) reader_.join();
-        std::lock_guard<std::mutex> lock(mutex_);
-        return done_ && !failed_ && produced_ == expected_ && !cancelled({});
+        lock.lock();
+        return done_ && !failed_ && produced_ == expected_ && drained() && !cancelled({});
     }
 
     void stop() {
