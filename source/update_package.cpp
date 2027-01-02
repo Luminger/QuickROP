@@ -3,33 +3,17 @@
 
 #include <algorithm>
 #include <array>
+#include <cerrno>
 #include <cstdio>
 #include <cstring>
 #include <fcntl.h>
-#include <sys/stat.h>
 #include <string_view>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <utility>
 
 namespace quickrop::update {
 namespace {
-
-constexpr bool valid_manifest(const PackageSpec& spec) {
-    if (!spec.ticket.size || spec.ticket.size > spec.file_size ||
-        spec.ticket.offset > spec.file_size - spec.ticket.size ||
-        !spec.certificate.size || spec.certificate.size > spec.file_size ||
-        spec.certificate.offset > spec.file_size - spec.certificate.size) return false;
-    u64 total = 0;
-    for (const auto& entry : spec.content) {
-        if (!entry.size || entry.size > spec.file_size ||
-            entry.offset > spec.file_size - entry.size) return false;
-        total += entry.size;
-    }
-    return total == spec.total_size;
-}
-
-static_assert(valid_manifest(kPackages[0]));
-static_assert(valid_manifest(kPackages[1]));
 
 std::string result_hex(Result result) {
     char text[24]{};
@@ -54,25 +38,20 @@ bool decode_hex(std::string_view hex, u8* output, size_t size) {
     return true;
 }
 
-bool verified_file(const std::string& path, const PackageSpec& spec,
-                   const FileIdentity& verified_identity, std::string& error) {
-    OwnedFd file{open(path.c_str(), O_RDONLY)};
-    if (!file) {
-        error = "Could not open update NSP. Return to checklist and recheck the SD card.";
-        return false;
-    }
-    struct stat status{};
-    if (verified_identity.size != spec.file_size ||
-        fstat(file.get(), &status) != 0 || !S_ISREG(status.st_mode) ||
-        !same_verified_file(verified_identity, identity_of(status))) {
-        error = "Update NSP changed since SHA-1 verification. Recheck the SD card.";
-        return false;
+bool read_exact(int fd, u8* output, size_t size) {
+    size_t done = 0;
+    while (done < size) {
+        const ssize_t got = read(fd, output + done, size - done);
+        if (got < 0 && errno == EINTR) continue;
+        if (got <= 0) return false;
+        done += static_cast<size_t>(got);
     }
     return true;
 }
 
-bool index_verified_package(const std::string& path, const PackageSpec& spec,
-                            const FileIdentity& verified_identity, Package& package) {
+bool build_package(const std::string& path, const PackageSpec& spec,
+                   const FileIdentity& verified_identity, const NspMatch& match,
+                   Package& package) {
     Package result;
     result.path = path;
     result.version = spec.version;
@@ -80,27 +59,27 @@ bool index_verified_package(const std::string& path, const PackageSpec& spec,
     result.application_version = spec.application_version;
     result.required_system = spec.required_system;
     result.total_size = spec.total_size;
-    result.ticket = spec.ticket;
-    result.certificate = spec.certificate;
-    if (result.ticket.size > spec.file_size ||
-        result.ticket.offset > spec.file_size - result.ticket.size ||
-        result.certificate.size > spec.file_size ||
-        result.certificate.offset > spec.file_size - result.certificate.size) return false;
     constexpr u64 kPatchId = 0x0100D71004694800ULL;
     std::memcpy(result.meta_key.data(), &kPatchId, sizeof(kPatchId));
     std::memcpy(result.meta_key.data() + 8, &spec.application_version, sizeof(u32));
     result.meta_key[12] = 0x81;
-    if (!decode_hex(spec.meta_digest, result.meta_info.data(), 32)) return false;
+    if (!decode_hex(spec.content[0].sha256, result.meta_info.data(), 32)) return false;
     std::memcpy(result.meta_info.data() + 32, result.meta_info.data(), 16);
     const u32 meta_size = static_cast<u32>(spec.content[0].size);
     std::memcpy(result.meta_info.data() + 48, &meta_size, sizeof(meta_size));
     for (size_t i = 0; i < result.content.size(); ++i) {
+        result.content[i].id = {};
         if (!decode_hex(spec.content[i].id, result.content[i].id.data(), 16)) return false;
-        result.content[i].offset = spec.content[i].offset;
+        if (!decode_hex(spec.content[i].sha256, result.content[i].sha256.data(), 32)) {
+            return false;
+        }
+        result.content[i].kind = match.location.content[i].kind;
+        result.content[i].offset = match.location.content[i].offset;
+        result.content[i].stored_size = match.location.content[i].stored_size;
         result.content[i].size = spec.content[i].size;
-        if (result.content[i].size > spec.file_size ||
-            result.content[i].offset > spec.file_size - result.content[i].size) return false;
     }
+    result.ticket = {match.location.ticket.offset, spec.ticket.size};
+    result.certificate = {match.location.certificate.offset, spec.certificate.size};
     package = std::move(result);
     return true;
 }
@@ -166,14 +145,41 @@ bool MappedNspProbe::check(uint64_t offset, std::span<u8> buffer, std::string& e
 bool open_package(const std::string& path, const std::string& version,
                   const FileIdentity& verified_identity, Package& package, std::string& error) {
     error.clear();
-    for (const auto& spec : kPackages) {
+    for (size_t profile = 0; profile < kPackages.size(); ++profile) {
+        const PackageSpec& spec = kPackages[profile];
         if (version != spec.version) continue;
-        if (!verified_file(path, spec, verified_identity, error)) return false;
-        if (index_verified_package(path, spec, verified_identity, package)) return true;
-        error = "Pinned NSP metadata is inconsistent with its file size.";
+        OwnedFd file{open(path.c_str(), O_RDONLY)};
+        if (!file) {
+            error = "Could not open the update container. Recheck the SD card.";
+            return false;
+        }
+        struct stat status{};
+        if (fstat(file.get(), &status) != 0 || !S_ISREG(status.st_mode) ||
+            !same_verified_file(verified_identity, identity_of(status))) {
+            error = "Update container changed since verification. Recheck the SD card.";
+            return false;
+        }
+        const u64 file_size = static_cast<u64>(status.st_size);
+        std::array<u8, kPfs0MetadataMax> header{};
+        const size_t wanted = static_cast<size_t>(std::min<u64>(header.size(), file_size));
+        if (lseek(file.get(), 0, SEEK_SET) < 0 || !read_exact(file.get(), header.data(), wanted)) {
+            error = "Could not read the update container metadata.";
+            return false;
+        }
+        const NspInspection inspection = identify_nsp({header.data(), wanted}, file_size);
+        for (const NspMatch& match : inspection.matches) {
+            if (match.profile != profile) continue;
+            if (!build_package(path, spec, verified_identity, match, package)) {
+                error = "Pinned update metadata could not be decoded.";
+                return false;
+            }
+            return true;
+        }
+        error = "Update container does not hold the verified Minecraft " +
+                std::string(spec.version) + " content.";
         return false;
     }
-    error = "This Minecraft update version is not supported. Select a pinned NSP.";
+    error = "This Minecraft update version is not supported. Select a pinned update.";
     return false;
 }
 

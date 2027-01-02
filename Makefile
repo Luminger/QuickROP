@@ -98,7 +98,7 @@ HOST_TEST_NAMES := rop-parity rop-reports debugger-session debugger-socket debug
                    execution-log exploit-inputs exploit-host ldn-state screen-flow \
                    exploit-gate pack-plan exploit-chain firmware-signer owned-resources nim-clients ui-cache \
                    stage-progress ui-controller stage-operations workflow log-store nsp-catalog \
-                   read-ahead
+                   update-content read-ahead
 
 HOST_SOURCES_rop-parity := tests/rop_parity.cpp source/rop_stack.cpp source/rop_udp.cpp source/rop_image.cpp
 HOST_SOURCES_rop-reports := tests/rop_reports.cpp source/rop_reports.cpp source/rop_collector.cpp
@@ -111,6 +111,8 @@ HOST_SOURCES_debugger-wire := tests/debugger_wire.cpp source/debugger_session.cp
 HOST_SOURCES_execution-log := tests/execution_log.cpp source/execution_log.cpp
 HOST_SOURCES_exploit-inputs := tests/exploit_inputs.cpp source/exploit_inputs.cpp
 HOST_SOURCES_nsp-catalog := tests/nsp_catalog.cpp source/nsp_catalog.cpp
+HOST_SOURCES_update-content := tests/update_content.cpp source/content_stream.cpp \
+    source/ncz_format.cpp source/nsp_catalog.cpp
 HOST_SOURCES_read-ahead := tests/read_ahead.cpp
 HOST_SOURCES_exploit-host := tests/exploit_host.cpp source/exploit_host.cpp
 HOST_SOURCES_ldn-state := tests/ldn_state.cpp
@@ -146,12 +148,14 @@ HOST_CPPFLAGS_pack-plan = $(shell $(HOST_PKG_CONFIG) --cflags minizip)
 HOST_CPPFLAGS_rop-parity = $(shell $(HOST_PKG_CONFIG) --cflags openssl)
 HOST_CPPFLAGS_exploit-chain = $(shell $(HOST_PKG_CONFIG) --cflags openssl)
 HOST_CPPFLAGS_firmware-signer = $(shell $(HOST_PKG_CONFIG) --cflags openssl)
+HOST_CPPFLAGS_update-content = $(shell $(HOST_PKG_CONFIG) --cflags openssl libzstd)
 HOST_CPPFLAGS_ui-cache = $(shell $(HOST_PKG_CONFIG) --cflags sdl2 SDL2_ttf SDL2_image)
 HOST_CPPFLAGS_workflow = $(shell $(HOST_PKG_CONFIG) --cflags sdl2 SDL2_ttf SDL2_image minizip)
 HOST_LIBS_pack-plan = $(shell $(HOST_PKG_CONFIG) --libs minizip) -pthread
 HOST_LIBS_rop-parity = $(shell $(HOST_PKG_CONFIG) --libs openssl)
 HOST_LIBS_exploit-chain = $(shell $(HOST_PKG_CONFIG) --libs openssl)
 HOST_LIBS_firmware-signer = $(shell $(HOST_PKG_CONFIG) --libs openssl)
+HOST_LIBS_update-content = $(shell $(HOST_PKG_CONFIG) --libs openssl libzstd)
 HOST_LIBS_nim-clients := -pthread
 HOST_LIBS_ui-cache = $(shell $(HOST_PKG_CONFIG) --libs SDL2_ttf SDL2_image)
 HOST_LIBS_TEST = $(shell $(HOST_PKG_CONFIG) --libs gtest_main)
@@ -238,7 +242,7 @@ CXXFLAGS := $(CFLAGS) -fno-rtti -fno-exceptions -DQUICKROP_BUILD_REV=\"$(BUILD_R
 ASFLAGS := -g $(ARCH)
 LDFLAGS := -specs=$(DEVKITPRO)/libnx/switch.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map)
 
-LIBS := -lSDL2_image -lSDL2_ttf `sdl2-config --libs` -lfreetype -lharfbuzz -lpng16 -ljpeg -lwebp -lbz2 -lminizip -lz -lnx
+LIBS := -lSDL2_image -lSDL2_ttf `sdl2-config --libs` -lfreetype -lharfbuzz -lpng16 -ljpeg -lwebp -lbz2 -lminizip -lzstd -lz -lnx
 
 LIBDIRS := $(PORTLIBS) $(LIBNX)
 

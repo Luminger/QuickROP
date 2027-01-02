@@ -6,6 +6,7 @@ openssl/3.5.4
 sdl/2.32.10
 sdl_image/2.8.12
 sdl_ttf/2.24.0
+zstd/1.5.7
 
 [options]
 sdl/*:alsa=False

@@ -27,8 +27,11 @@ so the target must not yet have seen a build above 1.18.12. See the [FAQ](#faq) 
 1. Set up the **target's** microSD card following the
    [kaiHEN](https://github.com/ouncebrew/kaihen) instructions.
 2. On the **sender's** microSD card, create a `QuickROP` folder at the root of the card.
-3. Place the official, unmodified Minecraft update NSPs for **1.18.12** and **1.26.62** into the
-   `QuickROP` folder. The file names do not matter; QuickROP identifies them by their content.
+3. Place the official, unmodified Minecraft update NSPs (or NSZs) for **1.18.12** and **1.26.62**
+   into the `QuickROP` folder. The file names and container layout do not matter; QuickROP
+   identifies them by their content and accepts both plain NCAs and NSZ-compressed NCZ entries. If
+   both an uncompressed and a compressed copy of one version are present, the uncompressed one is
+   tried first and the compressed one is used only if the uncompressed one fails verification.
 4. Download the latest
    [bedropFS-kaihen release ZIP](https://github.com/Luminger/bedropFS-kaihen/releases) and place
    the `.zip` file as-is into the `QuickROP` folder. Do **not** unpack it.
@@ -45,6 +48,14 @@ the file `atmosphere/contents/4200000000000010/flags/boot2.flag` from the microS
 The config app's
 runtime toggle leaves `ldn:u` intercepted; the Minecraft join needs the native user LDN service
 for its authentication challenge. Keep `exefs.nsp` to restore the sysmodule later.
+
+**An update NSP or NSZ was rejected.** QuickROP checks the update's content, not its container:
+the five NCAs, ticket and certificate must match the official Minecraft 1.18.12 or 1.26.62
+update byte for byte. Any NSP layout works, and NSZ files with compressed (`.ncz`) content work
+too. A different game version (1.18.2 is not 1.18.12), a decrypted or re-encrypted dump, or a
+repack whose content differs is rejected; the NSP log line lists the discarded file's entries.
+NSZ files compressed with unusually large zstd windows are rejected to stay within the applet's
+memory budget. Recompress them at the NSZ tool's default level or provide an NSP.
 
 **QuickROP can't install 1.18.12 on the target.** The Switch remembers the newest Minecraft
 version the console has ever run and blocks installing anything older. If the console has already
@@ -117,6 +128,7 @@ changes.
 
 The NRO links [SDL2, SDL2_ttf, SDL2_image](https://www.libsdl.org/) (zlib license),
 [minizip/zlib](https://zlib.net/) (zlib license),
+[zstd](https://facebook.github.io/zstd/) (BSD-3-Clause),
 [nlohmann/json](https://github.com/nlohmann/json) (MIT), and
 [libnx](https://github.com/switchbrew/libnx) (ISC). The QuickJS guest bundle is built with
 [esbuild](https://esbuild.github.io/) (MIT) and [TypeScript](https://www.typescriptlang.org/)

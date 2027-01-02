@@ -16,6 +16,14 @@ namespace quickrop::update {
 
 struct Content {
     std::array<u8, 16> id{};
+    EntryKind kind = EntryKind::Nca;
+    u64 offset = 0;
+    u64 stored_size = 0;
+    u64 size = 0;
+    std::array<u8, 32> sha256{};
+};
+
+struct FileExtent {
     u64 offset = 0;
     u64 size = 0;
 };
